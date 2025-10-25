@@ -1,0 +1,618 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta http-equiv="X-UA-Compatible" content="IE=edge">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+   
+    <script src="./libs/d3.js"></script>
+    <script src="libs/d3jstopojson.v1.js"></script>
+    <title>Major Assignment 2</title>
+    <style>
+        
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #f4f7f6;
+            color: #333;
+            margin: 0;
+            padding: 20px;
+        }
+
+        .header {
+            text-align: center;
+            margin-bottom: 30px;
+            padding-bottom: 10px;
+            border-bottom: 2px solid #ddd;
+        }
+
+        .header h1 {
+            color: #1e86af; 
+            font-weight: 700;
+            margin-bottom: 0;
+        }
+
+        .header h3 {
+            color: #6b7280;
+            margin-top: 5px;
+            font-weight: 400;
+        }
+
+        
+        .container {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 40px; 
+        }
+
+        
+        .map-container {
+            background: white;
+            padding: 20px;
+            border-radius: 12px;
+            box-shadow: 0 4px 10px rgba(0, 0, 0, 0.08);
+            width: 100%;
+            max-width: 650px; 
+        }
+
+        .map-container h2 {
+            text-align: center;
+            font-size: 1.25rem;
+            color: #374151;
+            margin-top: 0;
+            margin-bottom: 15px;
+            padding-bottom: 5px;
+            border-bottom: 1px dashed #e5e7eb;
+        }
+
+        
+        svg {
+            display: block;
+            margin: 0 auto;
+        }
+
+        
+        path {
+            stroke-width: 0.5px;
+            stroke: #333;
+            transition: all 0.1s ease-out;
+        }
+        
+        
+        .town-path:hover {
+            opacity: 0.9;
+            stroke: #f59e0b; 
+            stroke-width: 2px;
+            cursor: pointer;
+        }
+
+        .town-c:hover {
+            opacity: 0.9;
+            stroke: #f59e0b; 
+            stroke-width: 2px;
+            cursor: pointer;
+        }
+        #tooltip {
+            position: absolute;
+            opacity: 0;
+            padding: 15px;
+            background: white;
+            border-radius: 8px;
+            box-shadow: 0 4px 10px rgba(0, 0, 0, 0.2);
+            font-size: 0.875rem;
+            line-height: 1.4;
+            pointer-events: none; 
+            z-index: 1000;
+            border: 1px solid #ddd;
+            
+            
+            display: flex;
+            flex-direction: column;
+        }
+
+        .tooltip-stats-simple p {
+            margin: 5px 0;
+        }
+        .tooltip-header {
+            font-weight: bold;
+            font-size: 1rem;
+            color: #1f2937;
+            margin-bottom: 10px; 
+            padding-bottom: 5px;
+            border-bottom: 1px solid #eee;
+        }
+        
+        
+        .tooltip-content-row {
+            display: flex;
+            flex-direction: row;
+            gap: 15px;
+        }
+
+        
+        .stats-col {
+            flex: 0 0 170px; 
+            max-height: 180px; 
+            overflow-y: auto; 
+        }
+
+        .stats-col p {
+            margin: 2px 0;
+        }
+
+       
+        #line-chart-container {
+            flex: 1; 
+            border-left: 1px solid #eee; 
+            padding-left: 15px;
+            margin: 0;
+            padding-top: 0;
+        }
+        
+        .line-chart-axis path, .line-chart-axis line {
+            stroke: #999;
+            shape-rendering: crispEdges;
+        }
+        
+        .line-chart-axis text {
+            fill: #666;
+            font-size: 8px;
+        }
+    </style>
+
+</head>
+
+<body>
+    
+    <div id="tooltip"></div>
+
+    <div class="header">
+        <h1>Massachusetts Geospatial Visualization</h1>
+        <h3>Jeffrey Joel Pandian</h3>
+    </div>
+
+    <div class="container">
+        
+        <div id="map-a-container" class="map-container">
+            <h2>MAP A: Actual Population in 1980 (Town Level)</h2>
+            <svg class="fig1"></svg>
+        </div>
+
+        
+        <div id="map-b-container" class="map-container">
+            <h2>MAP B: Population Change (1980 to 2010, Town Level)</h2>
+            <svg class="fig2"></svg>
+        </div>
+
+        
+        <div id="map-c-container" class="map-container">
+            <h2>MAP C: Gini Index in 2019 (County Level)</h2>
+            <svg class="fig3"></svg>
+        </div>
+    </div>
+
+    <script>
+        const svgWidth = 600;
+        const svgHeight = 400;
+        
+        
+        const projection = d3.geoMercator()
+            .center([-71.7, 42.2]) 
+            .scale(8000)
+            .translate([svgWidth / 2, svgHeight / 2]);
+
+        const geoPath_generator = d3.geoPath().projection(projection);
+
+        const tooltip = d3.select("#tooltip");
+
+        
+        const formatter = d3.format(".2s");
+
+       
+
+        
+        Promise.all([
+            d3.json("data/towns.topojson"),
+            d3.csv("data/gini_index.csv")
+        ]).then(function([topology_data, gini_data]) {
+
+            
+            const geojsonTowns = topojson.feature(topology_data, topology_data.objects.ma).features;
+
+            
+            geojsonTowns.forEach(d => {
+                d.properties.POP_CHANGE_80_10 = d.properties.POP2010 - d.properties.POP1980;
+                
+                d.properties.FIPS_STCO = String(d.properties.FIPS_STCO);
+            });
+
+            
+            const giniMap = new Map(); 
+            const giniTimeSeries = new Map(); 
+
+            gini_data.forEach(d => {
+                
+                const fips = d.id.substring(d.id.length - 5); 
+                const gini = +d['Estimate!!Gini Index'];
+                const year = +d.year; 
+
+                const countyName = d['Geographic Area Name'].split(',')[0].trim();
+
+               
+                if (!giniMap.has(fips)) {
+                    giniMap.set(fips, {});
+                    giniTimeSeries.set(fips, { name: countyName, data: [] });
+                }
+
+                giniMap.get(fips)[year] = gini;
+                giniTimeSeries.get(fips).data.push({ year: year, gini: gini });
+            });
+
+            
+            giniTimeSeries.forEach(countyData => {
+                countyData.data.sort((a, b) => a.year - b.year);
+            });
+
+           
+
+            
+            function addSequentialLegend(svg, colorInterpolator, domain, title, tickFormat = d3.format(".2f")) {
+                const legendWidth = 20;
+                const legendHeight = 200;
+                const x = svgWidth - legendWidth - 100;
+                const y = 80;
+
+                const legendG = svg.append("g")
+                    .attr("transform", `translate(${x}, ${y})`);
+
+                
+                const colorBar = legendG.append("defs")
+                    .append("linearGradient")
+                    .attr("id", "sequential-gradient-" + title.replace(/\s/g, '-'))
+                    .attr("x1", "0%")
+                    .attr("y1", "100%")
+                    .attr("x2", "0%")
+                    .attr("y2", "0%");
+
+                const n = 10;
+                for (let i = 0; i <= n; i++) {
+                    colorBar.append("stop")
+                        .attr("offset", (i / n) * 100 + "%")
+                        .attr("stop-color", colorInterpolator(i / n));
+                }
+
+                legendG.append("rect")
+                    .attr("width", legendWidth)
+                    .attr("height", legendHeight)
+                    .style("fill", `url(#sequential-gradient-${title.replace(/\s/g, '-')})`);
+
+                
+                legendG.append("text")
+                    .attr("x", legendWidth / 2)
+                    .attr("y", -15)
+                    .attr("text-anchor", "middle")
+                    .style("font-size", "10px")
+                    .style("font-weight", "bold")
+                    .text(title);
+
+                
+                const legendAxisScale = d3.scaleLinear()
+                    .domain(domain)
+                    .range([legendHeight, 0]);
+
+                legendG.append("g")
+                    .attr("class", "legend-axis")
+                    .attr("transform", `translate(${legendWidth}, 0)`)
+                    .call(d3.axisRight(legendAxisScale).ticks(5).tickFormat(tickFormat).tickSize(0).tickPadding(8));
+            }
+
+            
+            function addDivergingLegend(svg, colorScale, domain, title, tickFormat = d3.format("+.2s")) {
+                const legendWidth = 20;
+                const legendHeight = 200;
+                const x = svgWidth - legendWidth - 100;
+                const y = 80;
+
+                const legendG = svg.append("g")
+                    .attr("transform", `translate(${x}, ${y})`);
+
+                
+                const colorBar = legendG.append("defs")
+                    .append("linearGradient")
+                    .attr("id", "diverging-gradient-" + title.replace(/\s/g, '-'))
+                    .attr("x1", "0%")
+                    .attr("y1", "100%")
+                    .attr("x2", "0%")
+                    .attr("y2", "0%");
+                
+               
+                colorBar.append("stop").attr("offset", "0%").attr("stop-color", colorScale(domain[0])); 
+                colorBar.append("stop").attr("offset", "50%").attr("stop-color", colorScale(0)); 
+                colorBar.append("stop").attr("offset", "100%").attr("stop-color", colorScale(domain[1])); 
+
+                legendG.append("rect")
+                    .attr("width", legendWidth)
+                    .attr("height", legendHeight)
+                    .style("fill", `url(#diverging-gradient-${title.replace(/\s/g, '-')})`);
+
+                
+                legendG.append("text")
+                    .attr("x", legendWidth / 2)
+                    .attr("y", -15)
+                    .attr("text-anchor", "middle")
+                    .style("font-size", "10px")
+                    .style("font-weight", "bold")
+                    .text(title);
+
+                
+                const legendAxisScale = d3.scaleLinear()
+                    .domain(domain)
+                    .range([legendHeight, 0]);
+
+                legendG.append("g")
+                    .attr("class", "legend-axis")
+                    .attr("transform", `translate(${legendWidth}, 0)`)
+                    .call(d3.axisRight(legendAxisScale).ticks(5).tickFormat(tickFormat).tickSize(0).tickPadding(8));
+            }
+
+
+            
+            function drawLineChart(data, containerSelector) {
+                
+                const margin = { top: 20, right: 20, bottom: 30, left: 40 };
+                const width = 300 - margin.left - margin.right; 
+                const height = 180 - margin.top - margin.bottom; 
+
+                d3.select(containerSelector).selectAll("*").remove(); 
+
+                const svg = d3.select(containerSelector)
+                    .append("svg")
+                    .attr("width", width + margin.left + margin.right)
+                    .attr("height", height + margin.top + margin.bottom)
+                    .append("g")
+                    .attr("transform", `translate(${margin.left},${margin.top})`);
+
+                
+                const x = d3.scaleLinear()
+                    .domain(d3.extent(data, d => d.year))
+                    .range([0, width]);
+
+                const y = d3.scaleLinear()
+                    .domain(d3.extent(data, d => d.gini)).nice()
+                    .range([height, 0]);
+
+                
+                svg.append("g")
+                    .attr("class", "line-chart-axis")
+                    .attr("transform", `translate(0,${height})`)
+            
+                    .call(d3.axisBottom(x).tickFormat(d3.format("d")).ticks(Math.min(data.length - 1, 4)));
+
+                svg.append("g")
+                    .attr("class", "line-chart-axis")
+                    .call(d3.axisLeft(y).ticks(5).tickFormat(d3.format(".3f")));
+
+                
+                const line = d3.line()
+                    .x(d => x(d.year))
+                    .y(d => y(d.gini));
+
+                svg.append("path")
+                    .datum(data)
+                    .attr("fill", "none")
+                    .attr("stroke", "#065f46") 
+                    .attr("stroke-width", 2)
+                    .attr("d", line);
+                
+                
+                svg.append("text")
+                    .attr("x", width / 2)
+                    .attr("y", -5)
+                    .attr("text-anchor", "middle")
+                    .style("font-size", "10px")
+                    .style("font-weight", "bold")
+                    .text("Gini Index Temporal Change");
+            }
+
+
+            
+            function addTownHover(selection, popKey) {
+                selection.attr("class", "town-path")
+                    .on("mouseenter", function(event, d) {
+                        
+                        d3.select(this).raise(); 
+
+                        
+                        tooltip.style("width", "auto").style("display", "block").style("flex-direction", "column"); 
+                        
+                        
+                        let statsContent = '';
+                        if (popKey === 'POP1980') {
+                            
+                            statsContent = `<p>Population 1980: <strong>${d.properties.POP1980.toLocaleString()}</strong></p>`;
+                        } else if (popKey === 'POP_CHANGE_80_10') {
+                            
+                            statsContent = `
+                                <p>Pop 1980: ${d.properties.POP1980.toLocaleString()}</p>
+                                <p>Pop 2010: ${d.properties.POP2010.toLocaleString()}</p>
+                                <p>Change: <strong>${d.properties.POP_CHANGE_80_10.toLocaleString()}</strong></p>
+                            `;
+                        }
+
+                        tooltip.transition().duration(100).style("opacity", 0.9);
+                        tooltip.html(`
+                            <div class="tooltip-header">${d.properties.TOWN}</div>
+                            <div class="tooltip-stats-simple">
+                                ${statsContent}
+                            </div>
+                        `)
+                        .style("left", (event.pageX + 15) + "px")
+                        .style("top", (event.pageY - 28) + "px");
+                    })
+                    .on("mouseleave", function(event, d) {
+                        tooltip.transition().duration(300).style("opacity", 0);
+                    });
+            }
+
+
+            
+
+            
+            function generateMapA(geojson) {
+                const svg = d3.select(".fig1").attr("width", svgWidth).attr("height", svgHeight);
+                svg.append("rect").attr("width", svgWidth).attr("height", svgHeight).attr("fill", "#f7f7f7");
+
+                const maxPop = d3.max(geojson.map(d => d.properties.POP1980));
+                
+                const colorScale = d3.scaleLog().domain([100, maxPop]).range([0.2, 1]); 
+                const colorInterpolator = d3.interpolateBlues;
+
+                const paths = svg.selectAll("path")
+                    .data(geojson)
+                    .enter()
+                    .append("path")
+                    .attr("d", geoPath_generator)
+                    .attr("fill", d => d.properties.POP1980 > 0 ? colorInterpolator(colorScale(d.properties.POP1980)) : "#ddd")
+                    .attr("stroke-width", 0.5);
+
+                
+                addTownHover(paths, 'POP1980');
+
+                
+                addSequentialLegend(svg, colorInterpolator, colorScale.domain(), "Population 1980", d3.format(".2s"));
+            }
+
+            
+            function generateMapB(geojson) {
+                const svg = d3.select(".fig2").attr("width", svgWidth).attr("height", svgHeight);
+                svg.append("rect").attr("width", svgWidth).attr("height", svgHeight).attr("fill", "#f7f7f7");
+
+                
+                const maxAbsChange = d3.max(geojson.map(d => Math.abs(d.properties.POP_CHANGE_80_10)));
+                const colorScale = d3.scaleSequential(d3.interpolateRdBu).domain([maxAbsChange, -maxAbsChange]);
+
+                const paths = svg.selectAll("path")
+                    .data(geojson)
+                    .enter()
+                    .append("path")
+                    .attr("d", geoPath_generator)
+                    .attr("fill", d => colorScale(d.properties.POP_CHANGE_80_10))
+                    .attr("stroke-width", 0.5);
+
+                
+                addTownHover(paths, 'POP_CHANGE_80_10');
+
+                
+                addDivergingLegend(svg, colorScale, [-maxAbsChange, maxAbsChange], "Population Change", d3.format("+.2s"));
+            }
+
+            
+            function generateMapC(topology_data, giniMap, giniTimeSeries) {
+                const svg = d3.select(".fig3").attr("width", svgWidth).attr("height", svgHeight);
+                svg.append("rect").attr("width", svgWidth).attr("height", svgHeight).attr("fill", "#f7f7f7");
+
+                
+                const giniValues = Array.from(giniMap.values()).map(d => d[2019]).filter(d => d !== undefined);
+                const minGini = d3.min(giniValues);
+                const maxGini = d3.max(giniValues);
+
+                
+                const colorInterpolator = d3.scaleSequential(d3.interpolateGreens).domain([minGini, maxGini]);
+
+                
+                svg.selectAll(".town-c")
+                    .data(geojsonTowns)
+                    .enter()
+                    .append("path")
+                    .attr("d", geoPath_generator)
+                    .attr("class", d => `town-c town-c-${d.properties.FIPS_STCO}`)
+                    .attr("fill", d => {
+                        const gini2019 = giniMap.get(d.properties.FIPS_STCO)?.[2019];
+                        return gini2019 ? colorInterpolator(gini2019) : "#ddd";
+                    })
+                    .attr("stroke", "#333")
+                    .attr("stroke-width", 0.1) 
+
+                    .on("mouseenter", function(event, d) {
+                        const fips = d.properties.FIPS_STCO;
+                        if (!fips) return;
+
+                        
+                        d3.selectAll(`.town-c-${fips}`)
+                            .style("stroke-width", 1.5)
+                            .style("stroke", "white")
+                            .style("cursor", "pointer")
+                            .raise(); 
+
+                        const countyData = giniTimeSeries.get(fips);
+                        if (!countyData) return;
+
+                        
+                        tooltip.style("width", "550px").style("display", "flex").style("flex-direction", "column");
+
+                        
+                        let tooltipHTML = `<div class="tooltip-header">${countyData.name}</div>`;
+                        
+                        
+                        tooltipHTML += `<div class="tooltip-content-row">`;
+                        
+                        
+                        tooltipHTML += `<div class="stats-col">`;
+                        
+                        countyData.data.forEach(item => {
+                            tooltipHTML += `<p>Gini ${item.year}: <strong>${item.gini.toFixed(4)}</strong></p>`;
+                        });
+                        tooltipHTML += `</div>`;
+                        
+                        
+                        tooltipHTML += `<div id="line-chart-container"></div>`; 
+                        
+                        tooltipHTML += `</div>`; 
+
+                        tooltip.transition().duration(100).style("opacity", 0.9);
+                        tooltip.html(tooltipHTML)
+                            .style("left", (event.pageX + 15) + "px")
+                            .style("top", (event.pageY - 28) + "px");
+
+                        
+                        drawLineChart(countyData.data, "#line-chart-container");
+                    })
+                    .on("mouseleave", function(event, d) {
+                        const fips = d.properties.FIPS_STCO;
+                        d3.selectAll(`.town-c-${fips}`)
+                            .style("stroke-width", 0.1)
+                            .style("stroke", "#333");
+
+                        tooltip.transition().duration(300).style("opacity", 0).style("width", "auto");
+                    });
+
+                
+                const countyMesh = topojson.mesh(topology_data, topology_data.objects.ma, (a, b) => a.properties.FIPS_STCO !== b.properties.FIPS_STCO);
+
+                svg.append("path")
+                    .datum(countyMesh)
+                    .attr("fill", "none")
+                    .attr("stroke", "#000") 
+                    .attr("stroke-width", 1.5)
+                    .attr("stroke-linejoin", "round")
+                    .attr("pointer-events", "none") 
+                    .attr("d", geoPath_generator);
+
+                
+                addSequentialLegend(svg, d3.interpolateGreens, colorInterpolator.domain(), "Gini Index 2019", d3.format(".4f"));
+            }
+
+            
+            generateMapA(geojsonTowns);
+            generateMapB(geojsonTowns);
+            generateMapC(topology_data, giniMap, giniTimeSeries);
+
+        }).catch(function(error) {
+            console.error("Error loading data: ", error);
+        });
+
+    </script>
+</body>
+
+</html>
